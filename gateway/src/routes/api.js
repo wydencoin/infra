@@ -1,10 +1,13 @@
 const express = require("express");
 const blockchain = require("../services/blockchain");
 const authMiddleware = require("../middleware/auth");
+const { apiRateLimiter, writeRateLimiter } = require("../middleware/rateLimit");
 
 const router = express.Router();
 
-// Aplica autenticacao em todas as rotas sob /api/v1
+// Aplica rate limiting e autenticacao em todas as rotas sob /api/v1
+router.use(apiRateLimiter);
+router.use(writeRateLimiter);
 router.use(authMiddleware);
 
 // --- SALDO E LOTES DE EXPIRACAO ---
@@ -119,6 +122,36 @@ router.post("/resgates/:id/cancelar", async (req, res, next) => {
 router.post("/resgates/:id/expirar", async (req, res, next) => {
   try {
     const data = await blockchain.expireRedemption(req.params.id);
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --- CONTROLE DE EMERGENCIA (ERC20Pausable) ---
+router.get("/emergencia/status", async (req, res, next) => {
+  try {
+    const data = await blockchain.getEmergencyStatus();
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/emergencia/pausar", async (req, res, next) => {
+  try {
+    const { pauserPrivateKey } = req.body || {};
+    const data = await blockchain.setEmergencyPause(true, { pauserPrivateKey });
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/emergencia/retomar", async (req, res, next) => {
+  try {
+    const { pauserPrivateKey } = req.body || {};
+    const data = await blockchain.setEmergencyPause(false, { pauserPrivateKey });
     return res.status(200).json({ success: true, ...data });
   } catch (error) {
     next(error);
