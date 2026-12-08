@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
+const { ethers } = require("ethers");
 
 const MOCK_RPC_PORT = 18545;
 const TEST_GATEWAY_PORT = 3099;
@@ -20,14 +21,16 @@ process.env.WYDENCOIN_ADDRESS = TEST_WC_CONTRACT;
 process.env.REDEMPTION_MANAGER_ADDRESS = TEST_RM_CONTRACT;
 process.env.AUDIT_LOG_DIR = TEMP_LOG_DIR;
 process.env.RATE_LIMIT_WINDOW_MS = "60000";
-process.env.RATE_LIMIT_MAX = "15";
-process.env.RATE_LIMIT_WRITE_MAX = "10";
+process.env.RATE_LIMIT_MAX = "30";
+process.env.RATE_LIMIT_WRITE_MAX = "20";
 
 const app = require("../src/server");
 
 let server;
 let mockRpcServer;
 const BASE_URL = `http://127.0.0.1:${TEST_GATEWAY_PORT}`;
+
+const MOCK_TX_RECEIPTS = new Map();
 
 function encodeUint256(value) {
   return "0x" + BigInt(value).toString(16).padStart(64, "0");
@@ -48,7 +51,63 @@ function handleMockRpcCall(payload) {
   if (method === "eth_syncing") {
     return { jsonrpc: "2.0", id, result: false };
   }
+  if (method === "eth_getTransactionCount") {
+    return { jsonrpc: "2.0", id, result: "0x1" };
+  }
+  if (method === "eth_gasPrice" || method === "eth_maxPriorityFeePerGas") {
+    return { jsonrpc: "2.0", id, result: "0x0" };
+  }
+  if (method === "eth_estimateGas") {
+    return { jsonrpc: "2.0", id, result: "0x5208" };
+  }
+  if (method === "eth_getBlockByNumber") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        number: "0x186a0",
+        hash: "0x" + "1".repeat(64),
+        parentHash: "0x" + "0".repeat(64),
+        nonce: "0x0000000000000000",
+        miner: "0x" + "0".repeat(40),
+        difficulty: "0x0",
+        extraData: "0x",
+        timestamp: "0x67000000",
+        gasLimit: "0x1c9c380",
+        gasUsed: "0x0",
+        baseFeePerGas: "0x0",
+        transactions: []
+      }
+    };
+  }
+  if (method === "eth_sendRawTransaction") {
+    const rawTx = params?.[0];
+    const parsedTx = ethers.Transaction.from(rawTx);
+    const txHash = parsedTx.hash;
+    MOCK_TX_RECEIPTS.set(txHash, {
+      transactionHash: txHash,
+      transactionIndex: "0x0",
+      blockHash: "0x" + "2".repeat(64),
+      blockNumber: "0x186a1",
+      from: parsedTx.from,
+      to: parsedTx.to,
+      cumulativeGasUsed: "0xc350",
+      gasUsed: "0xc350",
+      effectiveGasPrice: "0x0",
+      contractAddress: null,
+      logs: [],
+      logsBloom: "0x" + "0".repeat(512),
+      status: "0x1",
+      type: "0x2"
+    });
+    return { jsonrpc: "2.0", id, result: txHash };
+  }
+  if (method === "eth_getTransactionReceipt") {
+    const txHash = params?.[0];
+    return { jsonrpc: "2.0", id, result: MOCK_TX_RECEIPTS.get(txHash) || null };
+  }
   if (method === "eth_call") {
+    const to = (params?.[0]?.to || "").toLowerCase();
     const data = params?.[0]?.data || "";
     // balanceOf(address) -> selector 0x70a08231
     if (data.startsWith("0x70a08231")) {
@@ -58,7 +117,12 @@ function handleMockRpcCall(payload) {
     if (data.startsWith("0x5c975abb")) {
       return { jsonrpc: "2.0", id, result: encodeUint256(0) };
     }
-    // periodoExpiracao() -> selector 0x... (fallback 365 dias)
+    // hasRole(bytes32,address) -> selector 0x91d14854
+    if (data.startsWith("0x91d14854")) {
+      const hasOnRm = to === TEST_RM_CONTRACT.toLowerCase();
+      return { jsonrpc: "2.0", id, result: encodeUint256(hasOnRm ? 1 : 0) };
+    }
+    // periodoExpiracao() -> fallback 365 dias
     return { jsonrpc: "2.0", id, result: encodeUint256(31536000) };
   }
 
@@ -242,6 +306,125 @@ describe("Wydencoin RPC Gateway Test Suite", () => {
     assert.equal(res.body.pausado, false);
   });
 
+  test("GET /api/v1/roles/:contrato/:role/:endereco deve consultar hasRole e validar parametros", async () => {
+    const resRm = await request(`/api/v1/roles/RedemptionManager/CONFIRMER_ROLE/${TEST_WALLET}`, {
+      headers: { "X-API-KEY": "test-token-123" }
+    });
+    assert.equal(resRm.status, 200);
+    assert.equal(resRm.body.success, true);
+    assert.equal(resRm.body.contrato, "RedemptionManager");
+    assert.equal(resRm.body.role, "CONFIRMER_ROLE");
+    assert.equal(resRm.body.possuiRole, true);
+
+    const resWc = await request(`/api/v1/roles/WydenCoin/MINTER_ROLE/${TEST_WALLET}`, {
+      headers: { "X-API-KEY": "test-token-123" }
+    });
+    assert.equal(resWc.status, 200);
+    assert.equal(resWc.body.possuiRole, false);
+
+    const resContratoInvalido = await request(`/api/v1/roles/Invalido/MINTER_ROLE/${TEST_WALLET}`, {
+      headers: { "X-API-KEY": "test-token-123" }
+    });
+    assert.equal(resContratoInvalido.status, 400);
+
+    const resRoleInvalida = await request(`/api/v1/roles/WydenCoin/CONFIRMER_ROLE/${TEST_WALLET}`, {
+      headers: { "X-API-KEY": "test-token-123" }
+    });
+    assert.equal(resRoleInvalida.status, 400);
+
+    const resEnderecoInvalido = await request("/api/v1/roles/WydenCoin/MINTER_ROLE/nao-eh-endereco", {
+      headers: { "X-API-KEY": "test-token-123" }
+    });
+    assert.equal(resEnderecoInvalido.status, 400);
+  });
+
+  test("POST /api/v1/roles/grant e revoke devem assinar com adminPrivateKey e validar chave", async () => {
+    const ephemeralAdmin = ethers.Wallet.createRandom();
+
+    const resGrant = await request("/api/v1/roles/grant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": "test-token-123"
+      },
+      body: {
+        contrato: "RedemptionManager",
+        role: "CONFIRMER_ROLE",
+        endereco: TEST_WALLET,
+        adminPrivateKey: ephemeralAdmin.privateKey
+      }
+    });
+    assert.equal(resGrant.status, 200);
+    assert.equal(resGrant.body.success, true);
+    assert.equal(resGrant.body.acao, "concedida");
+    assert.equal(resGrant.body.executadoPor, ephemeralAdmin.address);
+    assert.ok(resGrant.body.txHash);
+
+    const resRevoke = await request("/api/v1/roles/revoke", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": "test-token-123"
+      },
+      body: {
+        contrato: "WydenCoin",
+        role: "PAUSER_ROLE",
+        endereco: TEST_WALLET,
+        adminPrivateKey: ephemeralAdmin.privateKey
+      }
+    });
+    assert.equal(resRevoke.status, 200);
+    assert.equal(resRevoke.body.success, true);
+    assert.equal(resRevoke.body.acao, "revogada");
+    assert.equal(resRevoke.body.executadoPor, ephemeralAdmin.address);
+
+    const resKeyInvalida = await request("/api/v1/roles/grant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": "test-token-123"
+      },
+      body: {
+        contrato: "WydenCoin",
+        role: "MINTER_ROLE",
+        endereco: TEST_WALLET,
+        adminPrivateKey: "chave-invalida"
+      }
+    });
+    assert.equal(resKeyInvalida.status, 400);
+  });
+
+  test("POST /api/v1/resgates/:id/confirmar e cancelar devem aceitar chave opcional do colaborador", async () => {
+    const ephemeralConfirmer = ethers.Wallet.createRandom();
+    const ephemeralManager = ethers.Wallet.createRandom();
+
+    const resConfirm = await request("/api/v1/resgates/1/confirmar", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": "test-token-123"
+      },
+      body: { confirmerPrivateKey: ephemeralConfirmer.privateKey }
+    });
+    assert.equal(resConfirm.status, 200);
+    assert.equal(resConfirm.body.success, true);
+    assert.equal(resConfirm.body.status, "Utilizado");
+    assert.equal(resConfirm.body.executadoPor, ephemeralConfirmer.address);
+
+    const resCancel = await request("/api/v1/resgates/1/cancelar", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": "test-token-123"
+      },
+      body: { managerPrivateKey: ephemeralManager.privateKey }
+    });
+    assert.equal(resCancel.status, 200);
+    assert.equal(resCancel.body.success, true);
+    assert.equal(resCancel.body.status, "Cancelado");
+    assert.equal(resCancel.body.executadoPor, ephemeralManager.address);
+  });
+
   test("auditLogger deve persistir registros JSON Lines no diretorio AUDIT_LOG_DIR", async () => {
     await request("/health");
     await new Promise((r) => setTimeout(r, 50));
@@ -258,7 +441,7 @@ describe("Wydencoin RPC Gateway Test Suite", () => {
 
   test("rateLimit deve bloquear com 429 Too Many Requests ao exceder RATE_LIMIT_MAX", async () => {
     let blockedResponse = null;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 35; i++) {
       const res = await request(`/api/v1/saldo/${TEST_WALLET}`, {
         headers: { "X-API-KEY": "test-token-123" }
       });

@@ -17,6 +17,9 @@ const WYDENCOIN_ABI = [
   "function paused() view returns (bool)",
   "function pause() external",
   "function unpause() external",
+  "function hasRole(bytes32 role, address account) view returns (bool)",
+  "function grantRole(bytes32 role, address account) external",
+  "function revokeRole(bytes32 role, address account) external",
   "event TokensExpirados(address indexed aluno, uint256 valorQueimado)",
   "event PeriodoExpiracaoAtualizado(uint64 periodoAnterior, uint64 novoPeriodo, address indexed atualizadoPor)"
 ];
@@ -27,8 +30,28 @@ const REDEMPTION_MANAGER_ABI = [
   "function cancelar(uint256 id) external",
   "function expirar(uint256 id) external",
   "function resgates(uint256 id) view returns (address aluno, uint256 beneficioId, uint256 valor, uint64 expiraEm, uint8 status)",
+  "function hasRole(bytes32 role, address account) view returns (bool)",
+  "function grantRole(bytes32 role, address account) external",
+  "function revokeRole(bytes32 role, address account) external",
   "event ResgateCriado(uint256 indexed id, address indexed aluno, uint256 beneficioId, uint256 valor, uint64 expiraEm)"
 ];
+
+const CONTRACT_ROLES = {
+  wydencoin: {
+    canonicalName: "WydenCoin",
+    envName: "WYDENCOIN_ADDRESS",
+    configKey: "wydenCoinAddress",
+    abi: WYDENCOIN_ABI,
+    roles: ["DEFAULT_ADMIN_ROLE", "MINTER_ROLE", "DIRECTOR_ROLE", "PAUSER_ROLE"]
+  },
+  redemptionmanager: {
+    canonicalName: "RedemptionManager",
+    envName: "REDEMPTION_MANAGER_ADDRESS",
+    configKey: "redemptionManagerAddress",
+    abi: REDEMPTION_MANAGER_ABI,
+    roles: ["DEFAULT_ADMIN_ROLE", "CONFIRMER_ROLE", "MANAGER_ROLE"]
+  }
+};
 
 const STATUS_LABELS = ["Resgatado", "Utilizado", "Cancelado", "Expirado"];
 const TX_GAS_LIMIT = 500000n;
@@ -67,6 +90,64 @@ class BlockchainService {
     const err = new Error(message);
     err.status = 400;
     return err;
+  }
+
+  _resolveRoleHash(roleName) {
+    return roleName === "DEFAULT_ADMIN_ROLE" ? ethers.ZeroHash : ethers.id(roleName);
+  }
+
+  _resolveRoleTarget(contratoNome, roleNome, endereco) {
+    const normalizedContract = String(contratoNome || "").trim().toLowerCase();
+    const meta = CONTRACT_ROLES[normalizedContract];
+    if (!meta) {
+      throw this._createBadRequestError(
+        `Contrato invalido: '${contratoNome || ""}'. Use 'WydenCoin' ou 'RedemptionManager'.`
+      );
+    }
+
+    const normalizedRole = String(roleNome || "").trim().toUpperCase();
+    if (!meta.roles.includes(normalizedRole)) {
+      throw this._createBadRequestError(
+        `Role invalida para ${meta.canonicalName}: '${roleNome || ""}'. Roles permitidas: ${meta.roles.join(", ")}.`
+      );
+    }
+
+    if (!ethers.isAddress(endereco)) {
+      throw this._createBadRequestError(`Endereco invalido: ${endereco}`);
+    }
+
+    const contratoAddress = config[meta.configKey];
+    this._ensureContractAddress(contratoAddress, meta.envName);
+
+    return {
+      contrato: meta.canonicalName,
+      contratoAddress,
+      abi: meta.abi,
+      role: normalizedRole,
+      roleHash: this._resolveRoleHash(normalizedRole),
+      endereco
+    };
+  }
+
+  _buildContractWithSigner(address, abi, customPrivateKey) {
+    if (customPrivateKey) {
+      let customWallet;
+      try {
+        customWallet = new ethers.Wallet(customPrivateKey, this.provider);
+      } catch (_) {
+        throw this._createBadRequestError("Chave privada fornecida para assinatura e invalida.");
+      }
+      return {
+        contract: new ethers.Contract(address, abi, customWallet),
+        signerAddress: customWallet.address
+      };
+    }
+
+    this._checkAdminWallet();
+    return {
+      contract: new ethers.Contract(address, abi, this.adminWallet),
+      signerAddress: this.adminWallet.address
+    };
   }
 
   async getHealth() {
@@ -325,40 +406,107 @@ class BlockchainService {
     };
   }
 
-  async confirmRedemption(id) {
-    this._checkAdminWallet();
-    const tx = await this.rm.confirmarUso(BigInt(id), { gasLimit: TX_GAS_LIMIT });
+  async confirmRedemption(id, { confirmerPrivateKey } = {}) {
+    this._ensureContractAddress(config.redemptionManagerAddress, "REDEMPTION_MANAGER_ADDRESS");
+    const { contract, signerAddress } = this._buildContractWithSigner(
+      config.redemptionManagerAddress,
+      REDEMPTION_MANAGER_ABI,
+      confirmerPrivateKey
+    );
+    const tx = await contract.confirmarUso(BigInt(id), { gasLimit: TX_GAS_LIMIT });
     const receipt = await tx.wait();
     return {
       id: Number(id),
       status: "Utilizado",
+      executadoPor: signerAddress,
       txHash: receipt.hash,
       blockNumber: receipt.blockNumber
     };
   }
 
-  async cancelRedemption(id) {
-    this._checkAdminWallet();
-    const tx = await this.rm.cancelar(BigInt(id), { gasLimit: TX_GAS_LIMIT });
+  async cancelRedemption(id, { managerPrivateKey } = {}) {
+    this._ensureContractAddress(config.redemptionManagerAddress, "REDEMPTION_MANAGER_ADDRESS");
+    const { contract, signerAddress } = this._buildContractWithSigner(
+      config.redemptionManagerAddress,
+      REDEMPTION_MANAGER_ABI,
+      managerPrivateKey
+    );
+    const tx = await contract.cancelar(BigInt(id), { gasLimit: TX_GAS_LIMIT });
     const receipt = await tx.wait();
     return {
       id: Number(id),
       status: "Cancelado",
+      executadoPor: signerAddress,
       txHash: receipt.hash,
       blockNumber: receipt.blockNumber
     };
   }
 
-  async expireRedemption(id) {
-    this._checkAdminWallet();
-    const tx = await this.rm.expirar(BigInt(id), { gasLimit: TX_GAS_LIMIT });
+  async expireRedemption(id, { managerPrivateKey } = {}) {
+    this._ensureContractAddress(config.redemptionManagerAddress, "REDEMPTION_MANAGER_ADDRESS");
+    const { contract, signerAddress } = this._buildContractWithSigner(
+      config.redemptionManagerAddress,
+      REDEMPTION_MANAGER_ABI,
+      managerPrivateKey
+    );
+    const tx = await contract.expirar(BigInt(id), { gasLimit: TX_GAS_LIMIT });
     const receipt = await tx.wait();
     return {
       id: Number(id),
       status: "Expirado",
+      executadoPor: signerAddress,
       txHash: receipt.hash,
       blockNumber: receipt.blockNumber
     };
+  }
+
+  async checkRole(contrato, role, endereco) {
+    const target = this._resolveRoleTarget(contrato, role, endereco);
+    const readContract = new ethers.Contract(target.contratoAddress, target.abi, this.provider);
+    const possuiRole = Boolean(await readContract.hasRole(target.roleHash, target.endereco));
+
+    return {
+      contrato: target.contrato,
+      contratoAddress: target.contratoAddress,
+      role: target.role,
+      roleHash: target.roleHash,
+      endereco: target.endereco,
+      possuiRole
+    };
+  }
+
+  async _updateRole(action, { contrato, role, endereco, adminPrivateKey } = {}) {
+    const target = this._resolveRoleTarget(contrato, role, endereco);
+    const { contract, signerAddress } = this._buildContractWithSigner(
+      target.contratoAddress,
+      target.abi,
+      adminPrivateKey
+    );
+
+    const tx = action === "grant"
+      ? await contract.grantRole(target.roleHash, target.endereco, { gasLimit: TX_GAS_LIMIT })
+      : await contract.revokeRole(target.roleHash, target.endereco, { gasLimit: TX_GAS_LIMIT });
+    const receipt = await tx.wait();
+
+    return {
+      acao: action === "grant" ? "concedida" : "revogada",
+      contrato: target.contrato,
+      contratoAddress: target.contratoAddress,
+      role: target.role,
+      roleHash: target.roleHash,
+      endereco: target.endereco,
+      executadoPor: signerAddress,
+      txHash: receipt.hash,
+      blockNumber: receipt.blockNumber
+    };
+  }
+
+  async grantRole(params = {}) {
+    return this._updateRole("grant", params);
+  }
+
+  async revokeRole(params = {}) {
+    return this._updateRole("revoke", params);
   }
 
   async getEmergencyStatus() {

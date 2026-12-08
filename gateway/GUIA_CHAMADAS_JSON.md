@@ -35,12 +35,15 @@ Compatível com qualquer cliente HTTP: `curl`, Postman, Insomnia, `fetch`, Pytho
 | `POST` | `/api/v1/emergencia/pausar` | `X-API-KEY` | Congela emissões e movimentações (`PAUSER_ROLE`) |
 | `POST` | `/api/v1/emergencia/retomar` | `X-API-KEY` | Retoma operações normais (`PAUSER_ROLE`) |
 | `POST` | `/api/v1/recompensas/mint` | `X-API-KEY` | Emissão de moedas para 1 aluno |
-| `POST` | `/api/v1/recompensas/mint-batch` | `X-API-KEY` | Emissão atômica em lote |
+| `POST` | `/api/v1/recompensas/mint-batch` | `X-API-KEY` | Emissão atômica em lote (máximo 250 itens) |
 | `POST` | `/api/v1/resgates` | `X-API-KEY` | Criação de resgate / voucher sob custódia |
 | `GET` | `/api/v1/resgates/:id` | `X-API-KEY` | Consulta de dados e status do voucher |
-| `POST` | `/api/v1/resgates/:id/confirmar` | `X-API-KEY` | Confirmação de uso e queima (`burn`) on-chain |
-| `POST` | `/api/v1/resgates/:id/cancelar` | `X-API-KEY` | Cancelamento administrativo com devolução de saldo |
-| `POST` | `/api/v1/resgates/:id/expirar` | `X-API-KEY` | Expiração de voucher vencido com devolução de saldo |
+| `POST` | `/api/v1/resgates/:id/confirmar` | `X-API-KEY` | Confirmação de uso e queima (`burn`) on-chain (`confirmerPrivateKey` opcional) |
+| `POST` | `/api/v1/resgates/:id/cancelar` | `X-API-KEY` | Cancelamento administrativo com devolução de saldo (`managerPrivateKey` opcional) |
+| `POST` | `/api/v1/resgates/:id/expirar` | `X-API-KEY` | Expiração de voucher vencido com devolução de saldo (`managerPrivateKey` opcional) |
+| `GET` | `/api/v1/roles/:contrato/:role/:endereco` | `X-API-KEY` | Verifica se uma carteira possui uma role em `WydenCoin` ou `RedemptionManager` |
+| `POST` | `/api/v1/roles/grant` | `X-API-KEY` | Concede uma role a um colaborador (`DEFAULT_ADMIN_ROLE`) |
+| `POST` | `/api/v1/roles/revoke` | `X-API-KEY` | Revoga uma role de um colaborador (`DEFAULT_ADMIN_ROLE`) |
 | `POST` | `/api/v1/rpc` | `X-API-KEY` | Proxy JSON-RPC nativo para o nó Besu |
 
 ---
@@ -151,7 +154,7 @@ curl -X POST $GATEWAY_URL/api/v1/recompensas/mint \
 
 ### 3.4. `POST /api/v1/recompensas/mint-batch`
 
-Emite moedas para múltiplos alunos em uma única transação atômica. Indicado para fechamentos periódicos em lote.
+Emite moedas para múltiplos alunos em uma única transação atômica. Indicado para fechamentos periódicos em lote. O contrato limita cada transação a no máximo **250 itens** (`MAX_BATCH_SIZE`).
 
 * **Autenticação:** `X-API-KEY`.
 
@@ -295,7 +298,7 @@ curl -X GET $GATEWAY_URL/api/v1/resgates/1 \
 Confirma a utilização do voucher no estabelecimento parceiro e executa a queima permanente (`burn`) das moedas custodiadas.
 
 * **Autenticação:** `X-API-KEY`.
-* **Body:** Vazio ou `{}`.
+* **Body:** Vazio, `{}` ou opcionalmente `{ "confirmerPrivateKey": "0x<CHAVE_DO_COLABORADOR>" }` para assinar a transação diretamente com a carteira do colaborador detentor da `CONFIRMER_ROLE` (rastreabilidade on-chain por operador).
 
 **Resposta (`200 OK`):**
 ```json
@@ -303,6 +306,7 @@ Confirma a utilização do voucher no estabelecimento parceiro e executa a queim
   "success": true,
   "id": 1,
   "status": "Utilizado",
+  "executadoPor": "0x<ENDERECO_DO_SIGNATARIO>",
   "txHash": "0x98fba100c8a2b34de5912389012cae98120398bbde90123890123abcdfe98012",
   "blockNumber": 165590
 }
@@ -311,7 +315,9 @@ Confirma a utilização do voucher no estabelecimento parceiro e executa a queim
 **Exemplo cURL:**
 ```bash
 curl -X POST $GATEWAY_URL/api/v1/resgates/1/confirmar \
-  -H "X-API-KEY: $API_KEY"
+  -H "Content-Type: application/json" \
+  -H "X-API-KEY: $API_KEY" \
+  -d '{}'
 ```
 
 ---
@@ -321,7 +327,7 @@ curl -X POST $GATEWAY_URL/api/v1/resgates/1/confirmar \
 Cancela um voucher pendente e devolve integralmente as moedas para a carteira do aluno.
 
 * **Autenticação:** `X-API-KEY`.
-* **Body:** Vazio ou `{}`.
+* **Body:** Vazio, `{}` ou opcionalmente `{ "managerPrivateKey": "0x<CHAVE_DO_GESTOR>" }` para assinar com uma carteira específica detentora de `MANAGER_ROLE`.
 
 **Resposta (`200 OK`):**
 ```json
@@ -329,6 +335,7 @@ Cancela um voucher pendente e devolve integralmente as moedas para a carteira do
   "success": true,
   "id": 1,
   "status": "Cancelado",
+  "executadoPor": "0x<ENDERECO_DO_SIGNATARIO>",
   "txHash": "0xaa12bc34de56fa780912bcde349012ca981230491823abce891023cd891023bc",
   "blockNumber": 165595
 }
@@ -337,7 +344,9 @@ Cancela um voucher pendente e devolve integralmente as moedas para a carteira do
 **Exemplo cURL:**
 ```bash
 curl -X POST $GATEWAY_URL/api/v1/resgates/1/cancelar \
-  -H "X-API-KEY: $API_KEY"
+  -H "Content-Type: application/json" \
+  -H "X-API-KEY: $API_KEY" \
+  -d '{}'
 ```
 
 ---
@@ -347,7 +356,7 @@ curl -X POST $GATEWAY_URL/api/v1/resgates/1/cancelar \
 Processa a expiração de um voucher cujo prazo (`expiraEm`) já foi ultrapassado, devolvendo o saldo ao aluno.
 
 * **Autenticação:** `X-API-KEY`.
-* **Body:** Vazio ou `{}`.
+* **Body:** Vazio, `{}` ou opcionalmente `{ "managerPrivateKey": "0x<CHAVE_DO_GESTOR>" }` para assinar com uma carteira específica detentora de `MANAGER_ROLE`.
 
 **Resposta (`200 OK`):**
 ```json
@@ -355,6 +364,7 @@ Processa a expiração de um voucher cujo prazo (`expiraEm`) já foi ultrapassad
   "success": true,
   "id": 1,
   "status": "Expirado",
+  "executadoPor": "0x<ENDERECO_DO_SIGNATARIO>",
   "txHash": "0xbb9876543210fedcba0987654321fedcba0987654321fedcba0987654321fedc",
   "blockNumber": 165600
 }
@@ -363,7 +373,9 @@ Processa a expiração de um voucher cujo prazo (`expiraEm`) já foi ultrapassad
 **Exemplo cURL:**
 ```bash
 curl -X POST $GATEWAY_URL/api/v1/resgates/1/expirar \
-  -H "X-API-KEY: $API_KEY"
+  -H "Content-Type: application/json" \
+  -H "X-API-KEY: $API_KEY" \
+  -d '{}'
 ```
 
 ---
@@ -583,6 +595,66 @@ curl -X POST "$GATEWAY_URL/api/v1/emergencia/pausar" \
   "pausado": true,
   "txHash": "0xabc123...",
   "blockNumber": 165620
+}
+```
+
+---
+
+### 3.16. `GET /api/v1/roles/:contrato/:role/:endereco`, `POST /api/v1/roles/grant` e `POST /api/v1/roles/revoke`
+
+Gerencia papéis (`AccessControl`) para múltiplos colaboradores nos contratos `WydenCoin` e `RedemptionManager` sem necessidade de redeploy.
+
+**Roles permitidas por contrato:**
+* `WydenCoin`: `DEFAULT_ADMIN_ROLE`, `MINTER_ROLE`, `DIRECTOR_ROLE`, `PAUSER_ROLE`
+* `RedemptionManager`: `DEFAULT_ADMIN_ROLE`, `CONFIRMER_ROLE`, `MANAGER_ROLE`
+
+* **Autenticação:** `X-API-KEY`.
+* As operações `grant` e `revoke` exigem assinatura por carteira com `DEFAULT_ADMIN_ROLE` (por padrão `ADMIN_PRIVATE_KEY` configurada no Gateway ou `adminPrivateKey` opcional enviada no payload).
+
+**Exemplo cURL (consultar role):**
+```bash
+curl -X GET "$GATEWAY_URL/api/v1/roles/RedemptionManager/CONFIRMER_ROLE/0x1111111111111111111111111111111111111111" \
+  -H "X-API-KEY: $API_KEY"
+```
+
+**Resposta (`200 OK`):**
+```json
+{
+  "success": true,
+  "contrato": "RedemptionManager",
+  "contratoAddress": "0x<ENDERECO_REDEMPTION_MANAGER>",
+  "role": "CONFIRMER_ROLE",
+  "roleHash": "0x...",
+  "endereco": "0x1111111111111111111111111111111111111111",
+  "possuiRole": true
+}
+```
+
+**Exemplo cURL (conceder ou revogar role):**
+```bash
+curl -X POST "$GATEWAY_URL/api/v1/roles/grant" \
+  -H "Content-Type: application/json" \
+  -H "X-API-KEY: $API_KEY" \
+  -d '{
+    "contrato": "RedemptionManager",
+    "role": "CONFIRMER_ROLE",
+    "endereco": "0x1111111111111111111111111111111111111111"
+  }'
+```
+
+**Resposta (`200 OK`):**
+```json
+{
+  "success": true,
+  "acao": "concedida",
+  "contrato": "RedemptionManager",
+  "contratoAddress": "0x<ENDERECO_REDEMPTION_MANAGER>",
+  "role": "CONFIRMER_ROLE",
+  "roleHash": "0x...",
+  "endereco": "0x1111111111111111111111111111111111111111",
+  "executadoPor": "0x<ENDERECO_DO_ADMIN>",
+  "txHash": "0xabc123...",
+  "blockNumber": 165625
 }
 ```
 

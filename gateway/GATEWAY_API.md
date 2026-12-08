@@ -72,12 +72,15 @@ cp .env.example .env
 | `POST` | `/api/v1/emergencia/pausar` | `X-API-KEY` | Pausa emissões e movimentações em caso de anomalia (`PAUSER_ROLE`) |
 | `POST` | `/api/v1/emergencia/retomar` | `X-API-KEY` | Retoma operações após contenção (`PAUSER_ROLE`) |
 | `POST` | `/api/v1/recompensas/mint` | `X-API-KEY` | Emissão individual de moedas com motivo |
-| `POST` | `/api/v1/recompensas/mint-batch` | `X-API-KEY` | Emissão atômica em lote |
+| `POST` | `/api/v1/recompensas/mint-batch` | `X-API-KEY` | Emissão atômica em lote (máximo 250 itens) |
 | `POST` | `/api/v1/resgates` | `X-API-KEY` | Bloqueio de saldo e emissão de voucher |
 | `GET` | `/api/v1/resgates/:id` | `X-API-KEY` | Consulta de dados e status de um voucher |
-| `POST` | `/api/v1/resgates/:id/confirmar` | `X-API-KEY` | Confirmação de uso e queima (`burn`) das moedas |
-| `POST` | `/api/v1/resgates/:id/cancelar` | `X-API-KEY` | Cancelamento administrativo com estorno |
-| `POST` | `/api/v1/resgates/:id/expirar` | `X-API-KEY` | Expiração de voucher vencido com estorno |
+| `POST` | `/api/v1/resgates/:id/confirmar` | `X-API-KEY` | Confirmação de uso e queima (`burn`) das moedas (`confirmerPrivateKey` opcional) |
+| `POST` | `/api/v1/resgates/:id/cancelar` | `X-API-KEY` | Cancelamento administrativo com estorno (`managerPrivateKey` opcional) |
+| `POST` | `/api/v1/resgates/:id/expirar` | `X-API-KEY` | Expiração de voucher vencido com estorno (`managerPrivateKey` opcional) |
+| `GET` | `/api/v1/roles/:contrato/:role/:endereco` | `X-API-KEY` | Consulta se um endereço possui uma role (`AccessControl`) |
+| `POST` | `/api/v1/roles/grant` | `X-API-KEY` | Concede uma role a um colaborador (`DEFAULT_ADMIN_ROLE`) |
+| `POST` | `/api/v1/roles/revoke` | `X-API-KEY` | Revoga uma role de um colaborador (`DEFAULT_ADMIN_ROLE`) |
 | `POST` | `/api/v1/rpc` | `X-API-KEY` | Proxy JSON-RPC autenticado para o nó Besu |
 
 ---

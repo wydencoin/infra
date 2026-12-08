@@ -103,7 +103,8 @@ router.get("/resgates/:id", async (req, res, next) => {
 
 router.post("/resgates/:id/confirmar", async (req, res, next) => {
   try {
-    const data = await blockchain.confirmRedemption(req.params.id);
+    const { confirmerPrivateKey } = req.body || {};
+    const data = await blockchain.confirmRedemption(req.params.id, { confirmerPrivateKey });
     return res.status(200).json({ success: true, ...data });
   } catch (error) {
     next(error);
@@ -112,7 +113,8 @@ router.post("/resgates/:id/confirmar", async (req, res, next) => {
 
 router.post("/resgates/:id/cancelar", async (req, res, next) => {
   try {
-    const data = await blockchain.cancelRedemption(req.params.id);
+    const { managerPrivateKey } = req.body || {};
+    const data = await blockchain.cancelRedemption(req.params.id, { managerPrivateKey });
     return res.status(200).json({ success: true, ...data });
   } catch (error) {
     next(error);
@@ -121,7 +123,39 @@ router.post("/resgates/:id/cancelar", async (req, res, next) => {
 
 router.post("/resgates/:id/expirar", async (req, res, next) => {
   try {
-    const data = await blockchain.expireRedemption(req.params.id);
+    const { managerPrivateKey } = req.body || {};
+    const data = await blockchain.expireRedemption(req.params.id, { managerPrivateKey });
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --- GESTAO DE ROLES (ACCESS CONTROL) ---
+router.get("/roles/:contrato/:role/:endereco", async (req, res, next) => {
+  try {
+    const { contrato, role, endereco } = req.params;
+    const data = await blockchain.checkRole(contrato, role, endereco);
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/roles/grant", async (req, res, next) => {
+  try {
+    const { contrato, role, endereco, adminPrivateKey } = req.body || {};
+    const data = await blockchain.grantRole({ contrato, role, endereco, adminPrivateKey });
+    return res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/roles/revoke", async (req, res, next) => {
+  try {
+    const { contrato, role, endereco, adminPrivateKey } = req.body || {};
+    const data = await blockchain.revokeRole({ contrato, role, endereco, adminPrivateKey });
     return res.status(200).json({ success: true, ...data });
   } catch (error) {
     next(error);

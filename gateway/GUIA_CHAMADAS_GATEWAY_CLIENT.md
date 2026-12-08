@@ -75,9 +75,12 @@ Todos os métodos retornam uma `Promise` resolvida com o objeto JSON de resposta
 | `emitirLoteRecompensas(itens)` | `Array<{ aluno, valor, motivo }>` | `{ success, totalItens, txHash, blockNumber }` |
 | `solicitarResgate(key, beneficioId, valor, horas)` | `string, number, number, number?` | `{ success, idResgate, beneficioId, valor, expiraEm, txHash, blockNumber }` |
 | `consultarResgate(id)` | `number` | `{ success, id, aluno, beneficioId, valor, expiraEm, status, statusCode }` |
-| `confirmarUsoVoucher(id)` | `number` | `{ success, id, status, txHash, blockNumber }` |
-| `cancelarVoucher(id)` | `number` | `{ success, id, status, txHash, blockNumber }` |
-| `expirarVoucher(id)` | `number` | `{ success, id, status, txHash, blockNumber }` |
+| `confirmarUsoVoucher(id, confirmerPrivateKey?)` | `number, string?` | `{ success, id, status, executadoPor, txHash, blockNumber }` |
+| `cancelarVoucher(id, managerPrivateKey?)` | `number, string?` | `{ success, id, status, executadoPor, txHash, blockNumber }` |
+| `expirarVoucher(id, managerPrivateKey?)` | `number, string?` | `{ success, id, status, executadoPor, txHash, blockNumber }` |
+| `consultarRole(contrato, role, endereco)` | `string, string, string` | `{ success, contrato, role, endereco, possuiRole }` |
+| `concederRole(opcoes)` | `{ contrato, role, endereco, adminPrivateKey? }` | `{ success, acao: 'concedida', contrato, role, endereco, executadoPor, txHash }` |
+| `revogarRole(opcoes)` | `{ contrato, role, endereco, adminPrivateKey? }` | `{ success, acao: 'revogada', contrato, role, endereco, executadoPor, txHash }` |
 | `chamadaRpcBruta(method, params)` | `string, Array?` | `{ success, result }` |
 
 ---
@@ -164,7 +167,45 @@ const purga = await client.executarExpiracao([
 console.log("Total queimado:", purga.totalQueimado);
 ```
 
-### 4.7. Chamada JSON-RPC Direta (`chamadaRpcBruta`)
+### 4.7. Controle de Emergência (`getStatusEmergencia`, `pausarContrato`, `retomarContrato`)
+
+```javascript
+const statusEmergencia = await client.getStatusEmergencia();
+if (!statusEmergencia.pausado) {
+  await client.pausarContrato();
+}
+// Após contenção:
+await client.retomarContrato();
+```
+
+### 4.8. Gestão de Roles de Colaboradores (`consultarRole`, `concederRole`, `revogarRole`)
+
+```javascript
+const operador = "0x4444444444444444444444444444444444444444";
+
+// Conceder CONFIRMER_ROLE a um operador de cantina no RedemptionManager
+await client.concederRole({
+  contrato: "RedemptionManager",
+  role: "CONFIRMER_ROLE",
+  endereco: operador
+});
+
+// Verificar permissão on-chain
+const check = await client.consultarRole("RedemptionManager", "CONFIRMER_ROLE", operador);
+console.log("Operador autorizado:", check.possuiRole);
+
+// Confirmar voucher assinando com a chave do próprio operador (opcional)
+await client.confirmarUsoVoucher(1, process.env.OPERADOR_PRIVATE_KEY);
+
+// Revogar permissão quando o colaborador não atuar mais
+await client.revogarRole({
+  contrato: "RedemptionManager",
+  role: "CONFIRMER_ROLE",
+  endereco: operador
+});
+```
+
+### 4.9. Chamada JSON-RPC Direta (`chamadaRpcBruta`)
 
 ```javascript
 const blocoHex = await client.chamadaRpcBruta("eth_blockNumber", []);

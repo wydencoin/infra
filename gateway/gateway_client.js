@@ -246,22 +246,30 @@ class WydencoinGatewayClient {
    * Queima permanentemente as moedas custodiadas (CONFIRMER_ROLE).
    *
    * @param {number} id - ID do resgate on-chain
-   * @returns {Promise<{ success: boolean, id: number, status: 'Utilizado', txHash: string, blockNumber: number }>}
+   * @param {string} [confirmerPrivateKey] - Chave privada opcional do colaborador com CONFIRMER_ROLE
+   * @returns {Promise<{ success: boolean, id: number, status: 'Utilizado', executadoPor: string, txHash: string, blockNumber: number }>}
    */
-  async confirmarUsoVoucher(id) {
+  async confirmarUsoVoucher(id, confirmerPrivateKey) {
     if (!id) throw new Error("ID do resgate e obrigatorio.");
-    return this._request(`/api/v1/resgates/${id}/confirmar`, { method: "POST" });
+    return this._request(`/api/v1/resgates/${id}/confirmar`, {
+      method: "POST",
+      body: confirmerPrivateKey ? { confirmerPrivateKey } : {}
+    });
   }
 
   /**
    * Cancela manualmente um voucher pendente e devolve o saldo integral ao aluno (MANAGER_ROLE).
    *
    * @param {number} id - ID do resgate on-chain
-   * @returns {Promise<{ success: boolean, id: number, status: 'Cancelado', txHash: string, blockNumber: number }>}
+   * @param {string} [managerPrivateKey] - Chave privada opcional do gestor com MANAGER_ROLE
+   * @returns {Promise<{ success: boolean, id: number, status: 'Cancelado', executadoPor: string, txHash: string, blockNumber: number }>}
    */
-  async cancelarVoucher(id) {
+  async cancelarVoucher(id, managerPrivateKey) {
     if (!id) throw new Error("ID do resgate e obrigatorio.");
-    return this._request(`/api/v1/resgates/${id}/cancelar`, { method: "POST" });
+    return this._request(`/api/v1/resgates/${id}/cancelar`, {
+      method: "POST",
+      body: managerPrivateKey ? { managerPrivateKey } : {}
+    });
   }
 
   /**
@@ -269,11 +277,15 @@ class WydencoinGatewayClient {
    * Devolve as moedas para a carteira do aluno. Ideal para rotinas cron do backend.
    *
    * @param {number} id - ID do resgate on-chain
-   * @returns {Promise<{ success: boolean, id: number, status: 'Expirado', txHash: string, blockNumber: number }>}
+   * @param {string} [managerPrivateKey] - Chave privada opcional do gestor com MANAGER_ROLE
+   * @returns {Promise<{ success: boolean, id: number, status: 'Expirado', executadoPor: string, txHash: string, blockNumber: number }>}
    */
-  async expirarVoucher(id) {
+  async expirarVoucher(id, managerPrivateKey) {
     if (!id) throw new Error("ID do resgate e obrigatorio.");
-    return this._request(`/api/v1/resgates/${id}/expirar`, { method: "POST" });
+    return this._request(`/api/v1/resgates/${id}/expirar`, {
+      method: "POST",
+      body: managerPrivateKey ? { managerPrivateKey } : {}
+    });
   }
 
   // ============================================================================
@@ -313,6 +325,48 @@ class WydencoinGatewayClient {
     return this._request("/api/v1/emergencia/retomar", {
       method: "POST",
       body: pauserPrivateKey ? { pauserPrivateKey } : {}
+    });
+  }
+
+  // ============================================================================
+  // 6. GESTAO DE ROLES (ACCESS CONTROL)
+  // ============================================================================
+
+  /**
+   * Verifica se um endereco possui determinada role on-chain em WydenCoin ou RedemptionManager.
+   *
+   * @param {'WydenCoin'|'RedemptionManager'} contrato
+   * @param {string} role - Nome da role (ex: 'CONFIRMER_ROLE', 'MANAGER_ROLE', 'MINTER_ROLE')
+   * @param {string} endereco - Carteira a verificar (0x...)
+   */
+  async consultarRole(contrato, role, endereco) {
+    if (!contrato || !role || !endereco) {
+      throw new Error("Contrato, role e endereco sao obrigatorios.");
+    }
+    return this._request(`/api/v1/roles/${encodeURIComponent(contrato)}/${encodeURIComponent(role)}/${encodeURIComponent(endereco)}`);
+  }
+
+  /**
+   * Concede uma role on-chain a um colaborador (requer DEFAULT_ADMIN_ROLE).
+   *
+   * @param {{ contrato: string, role: string, endereco: string, adminPrivateKey?: string }} opcoes
+   */
+  async concederRole({ contrato, role, endereco, adminPrivateKey } = {}) {
+    return this._request("/api/v1/roles/grant", {
+      method: "POST",
+      body: { contrato, role, endereco, ...(adminPrivateKey ? { adminPrivateKey } : {}) }
+    });
+  }
+
+  /**
+   * Revoga uma role on-chain de um colaborador (requer DEFAULT_ADMIN_ROLE).
+   *
+   * @param {{ contrato: string, role: string, endereco: string, adminPrivateKey?: string }} opcoes
+   */
+  async revogarRole({ contrato, role, endereco, adminPrivateKey } = {}) {
+    return this._request("/api/v1/roles/revoke", {
+      method: "POST",
+      body: { contrato, role, endereco, ...(adminPrivateKey ? { adminPrivateKey } : {}) }
     });
   }
 }
