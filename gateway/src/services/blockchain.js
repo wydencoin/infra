@@ -60,7 +60,9 @@ const SEGUNDOS_POR_DIA = 86400;
 
 class BlockchainService {
   constructor() {
-    this.provider = new ethers.JsonRpcProvider(config.besuRpcUrl);
+    this.provider = new ethers.JsonRpcProvider(config.besuRpcUrl, undefined, {
+      cacheTimeout: -1
+    });
     this.adminWallet = config.adminPrivateKey
       ? new ethers.Wallet(config.adminPrivateKey, this.provider)
       : null;
